@@ -158,7 +158,7 @@ RULES = [
     Rule('DSAM-nn',  r'DSAM-\d{2,3}(?!\d)'),
     Rule('DSAMD-nn', r'(?:DSAMD-|DSAMBD-)\d{2}(?!\d)'),
     Rule('DT-nn',    r'DT-\d{2,3}(?!\d)'),
-    Rule('DV-nn',    r'(?<!MK)(?<!MM)(?<!SM)(?<!SS)DV-\d{2,3}(?!\d)'),
+    Rule('DV-nn', r'(?<![A-Z])DV-\d{2,3}(?!\d)'),
     Rule('DWI-nn',   r'DWI-\d{2}(?!\d)'),
 
     Rule('FC2',
@@ -225,13 +225,13 @@ RULES = [
     Rule('MUD-nn',    r'(?:MUD|MUBD)-\d{2}(?!\d)'),
     Rule('MW-nn',     r'MW-\d{2}(?!\d)'),
 
-    # 规则(10) MX-nn：包含 MX-（但不能是 CMX-），其后恰好跟 2 位数字。
-    #   若要严格按"不能是 CMX-"实现，改为 r'(?<!c)mx-\d{2}(?!\d)'；
+    # 规则(10) MX-nn：包含 MX-（但不能是 FMX-），其后恰好跟 2 位数字。
+    #   若要严格按"不能是 FMX-"实现，改为 r'(?<!f)mx-\d{2}(?!\d)'；
     #   当前沿用原实现，未加负向后顾。
-    Rule('MX-nn',     r'mx-\d{2}(?!\d)'),
+    Rule('MX-nn',     r'(?<!f)mx-\d{2}(?!\d)'),
     Rule('MXX--nn',   r'MXX--\d{2,3}(?!\d)'),
 
-    Rule('nnnnn',     r'n[01]\d{3}(?!\d)'),
+    Rule('nnnnn',     r'n[012]\d{3}(?!\d)'),
     Rule('NLAn',      r'NLA\d{1,2}(?!\d)'),
 
     Rule('OD-nn',     r'(?<!G)OD-\d{2}(?!\d)'),
