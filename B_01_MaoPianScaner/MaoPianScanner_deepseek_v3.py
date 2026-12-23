@@ -161,6 +161,8 @@ RULES = [
     Rule('DV-nn', r'(?<![A-Z])DV-\d{2,3}(?!\d)'),
     Rule('DWI-nn',   r'DWI-\d{2}(?!\d)'),
 
+    Rule('EB-nn',   r'EB-\d{2}(?!\d)'),
+
     Rule('FC2',
          r'^(?=.*FC2)(?=.*(?:PPV|(?<!\d)\d{6,7}(?!\d)))'),
 
@@ -222,6 +224,7 @@ RULES = [
     Rule('MKDV-nn',   r'MKDV-\d{2}(?!\d)'),
     Rule('mldonnn',   r'mldo\d{3}(?!\d)'),
     Rule('MMDV-nn',   r'MMDV-\d{2,3}(?!\d)'),
+    Rule('MTYnnn',   r'MTY\d{3}(?!\d)'),
     Rule('MUD-nn',    r'(?:MUD|MUBD)-\d{2}(?!\d)'),
     Rule('MW-nn',     r'MW-\d{2}(?!\d)'),
 
@@ -245,8 +248,8 @@ RULES = [
     Rule('pacopacomama',
          r'^(?=.*(?:pacopacomama|paco))(?=.*(?<!\d)\d{6}(?!\d))',
          validator=_has_valid_mmddyy),
-    Rule('PB-nn', r'PB-\d{3}(?!\d)'),
-    Rule('PINK-nn', r'PINK-\d{3}(?!\d)'),
+    Rule('PB-nnn', r'PB-\d{3}(?!\d)'),
+    Rule('PINK-nnn', r'PINK-\d{3}(?!\d)'),
     Rule('PT-nn', r'PT-\d{2,3}(?!\d)'),
 
 
@@ -261,6 +264,7 @@ RULES = [
     Rule('S2M-nnn',   r'(?:S2M|S2MBD)-\d{3}(?!\d)'),
     Rule('S2MCR-nn',   r'S2MCR-\d{2}(?!\d)'),
 
+    Rule('SHD-nn',   r'SHD-?\d{2}(?!\d)'),
     Rule('SKY-nnn',   r'SKY-?\d{3}(?!\d)'),
     Rule('SKYHD-nnn',   r'SKYHD-?\d{3}(?!\d)'),
     Rule('SM4H-nn',   r'SM4H-\d{2}(?!\d)'),
