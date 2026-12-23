@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-按扫描目录下子项名称进行分类归档（支持 A/B 分级优先级）
+按扫描目录下子项名称进行分类归档（支持 A/B 分级优先级 + 公司名分组）
 """
 import argparse
 import csv
@@ -43,15 +43,17 @@ class Rule:
     字段说明：
       - id          分类名，同时也是归档子目录名
       - pattern     正则表达式，全程 re.IGNORECASE（字母不区分大小写）
-      - level       优先级等级：'A' 或 'B'（需求 1）。
-                    默认 'A'；仅 4 条规则为 'B'。
-      - folder_only True 表示仅对文件夹生效（规则 18/19/20）
-      - validator   可选，正则命中后的二次校验函数，返回 True 才视为命中
-      - archive_dir 可选，手动指定该分类的归档目录（需求 2）。
-                    None（默认）→ 使用 <scan_dir>/_archive/<level>/<id>/
-                    相对路径   → 相对 scan_dir 解析
-                    绝对路径   → 原样使用
-      - enabled     False 时跳过该规则（临时禁用某条规则的调试开关）
+      - level       优先级等级：'A' 或 'B'
+                    A 级：除 n空 / nnn- / nnnn- / DM 外的所有规则
+                    B 级：n空 / nnn- / nnnn- / DM
+      - company     公司名。**仅 A 级规则需要**，用于形成目录
+                    _archive/A/<company>/<id>/
+                    B 级规则可以为空（B 级不分公司）
+      - folder_only True 表示仅对文件夹生效
+      - validator   可选，正则命中后的二次校验函数
+      - archive_dir 可选，手动指定归档目录（绝对/相对 scan_dir）；设置后
+                    完全覆盖默认的 _archive/<level>/<company>/<id>/ 结构
+      - enabled     False 时跳过该规则（临时禁用）
       - note        备注，仅用于自文档化，不参与匹配
 
     匹配流程（match 方法）：
@@ -64,6 +66,7 @@ class Rule:
     id: str
     pattern: str
     level: str = 'A'
+    company: str = ''
     folder_only: bool = False
     validator: Optional[Callable[[str], bool]] = None
     archive_dir: Optional[str] = None
@@ -72,7 +75,14 @@ class Rule:
 
     def __post_init__(self):
         if self.level not in ('A', 'B'):
-            raise ValueError(f'Rule {self.id!r} 的 level 必须是 A 或 B，实际为 {self.level!r}')
+            raise ValueError(
+                f'Rule {self.id!r} 的 level 必须是 A 或 B，实际为 {self.level!r}'
+            )
+        if self.level == 'A' and not self.company:
+            raise ValueError(
+                f'A 级规则 {self.id!r} 必须填写 company（公司名）；'
+                f'如确需跳过默认结构，请使用 archive_dir 参数'
+            )
         self._regex = re.compile(self.pattern, re.IGNORECASE)
 
     def match(self, name: str, is_dir: bool) -> bool:
@@ -88,7 +98,7 @@ class Rule:
 
 
 # ---------- 目录配置 ----------
-ARCHIVE_DIRNAME = '_archive'             # 归档根目录（A/B 分级在其下）
+ARCHIVE_DIRNAME = '_archive'             # 归档根目录
 MANUAL_DIRNAME = '_manual_review'        # 待人工处理的根目录
 MANUAL_MULTI_SUBDIR = 'multiple'         # 多规则命中
 MANUAL_UNMATCHED_SUBDIR = 'unmatched'    # 未命中任何规则
@@ -106,201 +116,204 @@ DUP_DIRNAME = '_duplicates'              # 归档目标重名冲突
 #
 # 需求 2 手动归档目录：
 #   直接在对应 Rule 上加 archive_dir='...' 即可覆盖默认路径。
-#   例如：Rule('1Pondo', r'...', archive_dir='/mnt/nas/archive/Pondo')
+#   例如：Rule('1Pondo', r'...', company='1Pondo', archive_dir='/mnt/nas/Pondo')
+#
+# ⚠️ 注意：以下所有 company 都是从 ID 推断的默认值，请逐条 review，
+#    替换为业务上的真实公司名。BD-Gnn / BD-Mnn 等共享前缀的归为同一公司，
+#    但真实归属关系需业务确认。
 RULES = [
     # 规则(1) 1Pondo：同时包含 1Pondo / 1Pon / 一本道 之一，且包含一个合法的 MMddyy 日期。
     Rule('1Pondo',
          r'^(?=.*(?:1Pondo|1Pon|一本道))(?=.*(?<!\d)\d{6}(?!\d))',
+         company='一本道',
          validator=_has_valid_mmddyy),
 
     Rule('10musume',
          r'^(?=.*(?:10musume|10mu))(?=.*(?<!\d)\d{6}(?!\d))',
+         company='天然むすめ',
          validator=_has_valid_mmddyy),
 
-    Rule('AYL-nnn',  r'ayl-\d{3}(?!\d)'),
-    Rule('BD-Gnn',   r'BD-G\d{2}(?!\d)'),
-    Rule('BD-Mnn',   r'BD-M\d{2}(?!\d)'),
-    Rule('BE-nn',   r'(?:BE|OD-BE)-?\d{2}(?!\d)'),
-    Rule('BT-nn',    r'BT-\d{2,3}(?!\d)'),
+    Rule('AYL-nnn',  r'ayl-\d{3}(?!\d)',                  company='ワンピース'),
+    Rule('BD-Gnn',   r'BD-G\d{2}(?!\d)',                  company='ムゲンエンターテインメント'),
+    Rule('BD-Mnn',   r'BD-M\d{2}(?!\d)',                  company='ムゲンエンターテインメント'),
+    Rule('BE-nn',    r'(?:BE|OD-BE)-?\d{2}(?!\d)',        company='オリエンタルドリーム'),
+    Rule('BT-nn',    r'BT-\d{2,3}(?!\d)',                 company='スタジオテリヤキ'),
 
     Rule('Caribbean',
          r'^(?=.*(?:Caribbean|carib|加勒比))(?=.*(?<!\d)\d{6}(?!\d))',
+         company='カリビアンコム',
          validator=_has_valid_mmddyy),
 
-    Rule('CCDV-nn',  r'CCDV-\d{2,3}(?!\d)'),
-    Rule('CDR-nnn',  r'CDR-\d{3}(?!\d)'),
+    Rule('CCDV-nn',  r'CCDV-\d{2,3}(?!\d)',               company='キャットウォーク'),
+    Rule('CDR-nnn',  r'CDR-\d{3}(?!\d)',                  company='スタジオテリヤキ'),
 
     # 规则(2) CDRP-nn：包含 CDRP- 或 CDRPBD-，其后恰好跟 2 位数字。
-    Rule('CDRP-nn',  r'(?:cdrp-|cdrpbd-)\d{2}(?!\d)'),
+    Rule('CDRP-nn',  r'(?:cdrp-|cdrpbd-)\d{2}(?!\d)',     company='キャットウォーク'),
 
-    Rule('Cospuri',  r'Cospuri'),
-    Rule('CSET-nnn', r'CSET-\d{3}(?!\d)'),
-    Rule('CT-nn',    r'CT-\d{2}(?!\d)'),
-    Rule('CWDV-nn',  r'(?:CWDV-|CW3D2DBD-)\d{2}(?!\d)'),
-    Rule('CWP-nn',   r'(?:CWP-|CWPBD-)\d{2,3}(?!\d)'),
+    Rule('Cospuri',  r'Cospuri',                          company='Cospuri'),
+    Rule('CSET-nnn', r'CSET-\d{3}(?!\d)',                 company='スタジオテリヤキ'),
+    Rule('CT-nn',    r'CT-\d{2}(?!\d)',                   company='スタジオテリヤキ'),
+    Rule('CWDV-nn',  r'(?:CWDV-|CW3D2DBD-)\d{2}(?!\d)',   company='キャットウォーク'),
+    Rule('CWP-nn',   r'(?:CWP-|CWPBD-)\d{2,3}(?!\d)',     company='キャットウォーク'),
 
     # 规则(22) CZnnn：包含 CZ，其后恰好跟 3 位数字。
-    Rule('CZnnn',    r'cz\d{3}(?!\d)'),
+    Rule('CZnnn',    r'cz\d{3}(?!\d)',                    company='東京熱'),
 
     # 规则(23) CZ-nnn：包含 CZ-，其后恰好跟 3 位数字。
-    Rule('CZ-nnn',   r'cz-\d{3}(?!\d)'),
+    Rule('CZ-nnn',   r'cz-\d{3}(?!\d)',                   company='ClimaxZipang'),
 
     # 规则(3) DMM-nnn：包含 DMM-，其后恰好跟 3 位数字。
-    Rule('DMM-nnn',  r'dmm-\d{3}(?!\d)'),
+    Rule('DMM-nnn',  r'dmm-\d{3}(?!\d)',                  company='アダルトソースメディア'),
 
-    # 规则(4) DMMnn：包含 DMM，其后恰好跟 2 位数字（注意与 EMM-nnn 区分：无连字符）。
-    Rule('DMMnn',    r'dmm\d{2}(?!\d)'),
+    # 规则(4) DMMnn：包含 DMM，其后恰好跟 2 位数字。
+    Rule('DMMnn',    r'dmm\d{2}(?!\d)',                   company='DMMシリーズ'),
 
-    Rule('DR-nn',    r'DR-\d{2}(?!\d)'),
-    Rule('DRC-nnn',  r'DRC-\d{3}(?!\d)'),
-    Rule('DRCD-nn',  r'DRCD-\d{2}(?!\d)'),
-    Rule('DRG-nn',   r'(?:DRG-|DRGBD-)\d{2}(?!\d)'),
-    Rule('DSAM-nn',  r'DSAM-\d{2,3}(?!\d)'),
-    Rule('DSAMD-nn', r'(?:DSAMD-|DSAMBD-)\d{2}(?!\d)'),
-    Rule('DT-nn',    r'DT-\d{2,3}(?!\d)'),
-    Rule('DV-nn', r'(?<![A-Z])DV-\d{2,3}(?!\d)'),
-    Rule('DWI-nn',   r'DWI-\d{2}(?!\d)'),
+    Rule('DR-nn',    r'DR-\d{2}(?!\d)',                   company='スタジオテリヤキ'),
+    Rule('DRC-nnn',  r'DRC-\d{3}(?!\d)',                  company='CATCHEYE'),
+    Rule('DRCD-nn',  r'DRCD-\d{2}(?!\d)',                 company='CATCHEYE'),
+    Rule('DRG-nn',   r'(?:DRG-|DRGBD-)\d{2}(?!\d)',       company='CATCHEYE'),
+    Rule('DSAM-nn',  r'DSAM-\d{2,3}(?!\d)',               company='サムライポルノ'),
+    Rule('DSAMD-nn', r'(?:DSAMD-|DSAMBD-)\d{2}(?!\d)',    company='サムライポルノ'),
+    Rule('DT-nn',    r'DT-\d{2,3}(?!\d)',                 company='Jスポット'),
+    Rule('DV-nn',    r'(?<![A-Z])DV-\d{2,3}(?!\d)',       company='DV'),
+    Rule('DWI-nn',   r'DWI-\d{2}(?!\d)',                  company='キャッツ'),
 
-    Rule('EB-nn',   r'EB-\d{2}(?!\d)'),
+    Rule('EB-nn',    r'EB-\d{2}(?!\d)',                   company='サムライポルノ'),
 
     Rule('FC2',
-         r'^(?=.*FC2)(?=.*(?:PPV|(?<!\d)\d{6,7}(?!\d)))'),
+         r'^(?=.*FC2)(?=.*(?:PPV|(?<!\d)\d{6,7}(?!\d)))',
+         company='FC2'),
 
     # 规则(5) FDDnnnn：包含 FDD 或 FDD-，其后恰好跟 4 位数字。
-    Rule('FDDnnnn',  r'fdd-?\d{4}(?!\d)'),
+    Rule('FDDnnnn',  r'fdd-?\d{4}(?!\d)',                 company='ファンタドリーム'),
 
-    Rule('FH-nn',    r'FH-\d{2}(?!\d)'),
-    Rule('FMX-nnn',  r'FMX-\d{3}(?!\d)'),
-    Rule('FP-nnn',   r'FP-\d{3}(?!\d)'),
-    Rule('FZ-nnn',   r'(?:FZ-|Fuzz_Vol\.)\d{2}(?!\d)'),
+    Rule('FH-nn',    r'FH-\d{2}(?!\d)',                   company='オリエンタルドリーム'),
+    Rule('FMX-nnn',  r'FMX-\d{3}(?!\d)',                  company='フェアリー'),
+    Rule('FP-nnn',   r'FP-\d{3}(?!\d)',                   company='オリエンタルドリーム'),
+    Rule('FZ-nn',   r'(?:FZ-|Fuzz_Vol\.)\d{2}(?!\d)',    company=' Jスポット'),
 
-    Rule('gachi-nnn',  r'(?:gachi-|gachi)\d{3,4}(?!\d)'),
-    Rule('gachig-nnn', r'(?:gachig-|gachig)\d{3,4}(?!\d)'),
-    Rule('gachip-nnn', r'(?:gachip-|gachip)\d{3,4}(?!\d)'),
+    Rule('gachi-nnn',  r'(?:gachi-|gachi)\d{3,4}(?!\d)',   company='Gachinco'),
+    Rule('gachig-nnn', r'(?:gachig-|gachig)\d{3,4}(?!\d)', company='Gachinco'),
+    Rule('gachip-nnn', r'(?:gachip-|gachip)\d{3,4}(?!\d)', company='Gachinco'),
 
-    Rule('gedonn',   r'gedo\d{2,4}(?!\d)'),
-    Rule('GO-nn',    r'GO-\d{2,4}(?!\d)'),
-    Rule('GOD-nn',    r'GOD-\d{2}(?!\d)'),
+    Rule('gedonn',   r'gedo\d{2,4}(?!\d)',                company='東京熱'),
+    Rule('GO-nn',    r'GO-\d{2}(?!\d)',                 company='オリエンタルドリーム'),
+    Rule('GOD-nn',   r'GOD-\d{2}(?!\d)',                  company='YUZU'),
 
     # 规则(6) HEY-nnn：包含 HEY-，其后恰好跟 3 位数字。
-    Rule('HEY-nnn',  r'HEY-\d{3}(?!\d)'),
-    Rule('Heydouga', r'Heydouga'),
-    Rule('HEYZO-nnnn',
-         r'(?:HEYZO-|HEYZO |heyzo_hd_|heyzo_lt_|heyzo_|\(Heyzo\)\(|HEYZO)\d{4}(?!\d)'),
+    Rule('HEY-nnn',  r'HEY-\d{3}(?!\d)',                  company='HEYZO'),
+    Rule('Heydouga', r'Heydouga',                         company='Heydouga'),
 
-    Rule('JAV-nnnnn',    r'JAV-\d{5}(?!\d)'),
-    Rule('JG-nn',        r'JG-\d{2}(?!\d)'),
-    Rule('jukujo--nnnn', r'(?:jukujo-|Jukujo-club-)\d{4}(?!\d)'),
-    Rule('jupnnnn',      r'jup\d{4}(?!\d)'),
+    # ⚠️ HEYZO 是 Heydouga 的子品牌，若业务上归并到同一家公司，
+    #    请把 company 改成 'Heydouga'。
+    Rule('HEYZO-nnnn',
+         r'(?:HEYZO-|HEYZO |heyzo_hd_|heyzo_lt_|heyzo_|\(Heyzo\)\(|HEYZO)\d{4}(?!\d)',
+         company='HEYZO'),
+
+    Rule('JAV-nnnnn',    r'JAV-\d{5}(?!\d)',              company='JAV'),
+    Rule('JG-nn',        r'JG-\d{2}(?!\d)',               company='JG'),
+    Rule('jukujo--nnnn', r'(?:jukujo-|Jukujo-club-)\d{4}(?!\d)', company='jukujo'),
+    Rule('jupnnnn',      r'jup\d{4}(?!\d)',               company='jup'),
 
     # 规则(7) kbnnnn：包含 kb，其后恰好跟 4 位数字。
-    Rule('knnnn',     r'k\d{4}(?!\d)'),
-    Rule('kbnnnn',    r'kb\d{4}(?!\d)'),
+    Rule('knnnn',    r'k\d{4}(?!\d)',                     company='k'),
+    Rule('kbnnnn',   r'kb\d{4}(?!\d)',                    company='kb'),
 
-    # 原写法 ^(?=.*(?:...)) 对 re.search 而言是冗余包装，直接写成 "A|B"。
-    Rule('KG-nn',     r'kg-\d{2}(?!\d)|kamikaze girls vol\.'),
-    Rule('KIN8-nnnn', r'KIN8-\d{4}(?!\d)'),
-    Rule('KP-nnn',    r'(?<!SS)KP-\d{3}(?!\d)|Kamikaze Premium'),
-    Rule('KSC-nn',    r'(?:KSC-|KSC)\d{2}(?!\d)'),
-    Rule('KST-nnn',   r'KST-\d{3}(?!\d)|Kamikaze Street'),
-    Rule('KTG-nnn',   r'KTG-\d{3}(?!\d)'),
+    Rule('KG-nn',     r'kg-\d{2}(?!\d)|kamikaze girls vol\.', company='KG'),
+    Rule('KIN8-nnnn', r'KIN8-\d{4}(?!\d)',                company='KIN8'),
+    Rule('KP-nnn',    r'(?<!SS)KP-\d{3}(?!\d)|Kamikaze Premium', company='KP'),
+    Rule('KSC-nn',    r'(?:KSC-|KSC)\d{2}(?!\d)',         company='KSC'),
+    Rule('KST-nnn',   r'KST-\d{3}(?!\d)|Kamikaze Street', company='KST'),
+    Rule('KTG-nnn',   r'KTG-\d{3}(?!\d)',                 company='KTG'),
 
-    Rule('LAF-nn',    r'(?:LAF-|LAFBD-)\d{2}(?!\d)'),
+    Rule('LAF-nn',    r'(?:LAF-|LAFBD-)\d{2}(?!\d)',      company='LAF'),
 
     # 规则(8) LL-nnn：包含 LL-，其后恰好跟 3 位数字。
-    Rule('LL-nnn',    r'll-\d{3}(?!\d)'),
-    Rule('LLDV-nn',   r'LLDV-\d{2,3}(?!\d)'),
+    Rule('LL-nnn',    r'll-\d{3}(?!\d)',                  company='LL'),
+    Rule('LLDV-nn',   r'LLDV-\d{2,3}(?!\d)',              company='LLDV'),
 
-    Rule('MDnn',      r'MD\d{2}(?!\d)'),
+    Rule('MDnn',      r'MD\d{2}(?!\d)',                   company='MD'),
 
-    # 规则(9) MG-nnn：包含 MG-，其后恰好跟 3 位数字。
-    Rule('MCB-nn',    r'MCB-\d{2}(?!\d)'),
-    Rule('MCDV-nn',   r'(?:MCDV|MCB3DBD)-\d{2}(?!\d)'),
-    Rule('MER-nn',    r'MER-\d{2}(?!\d)'),
-    Rule('MF-nnn',    r'MF-\d{3}(?!\d)'),
-    Rule('MG-nnn',    r'mg-\d{3}(?!\d)'),
-    Rule('MKD-nnn',   r'(?:MKD-\d{3}(?!\d)|MIKADO Vol\.)'),
-    Rule('MKD-Snn',   r'(?:MKD|MKBD)-S\d{2,3}(?!\d)'),
-    Rule('MKDV-nn',   r'MKDV-\d{2}(?!\d)'),
-    Rule('mldonnn',   r'mldo\d{3}(?!\d)'),
-    Rule('MMDV-nn',   r'MMDV-\d{2,3}(?!\d)'),
-    Rule('MTYnnn',   r'MTY\d{3}(?!\d)'),
-    Rule('MUD-nn',    r'(?:MUD|MUBD)-\d{2}(?!\d)'),
-    Rule('MW-nn',     r'MW-\d{2}(?!\d)'),
+    Rule('MCB-nn',    r'MCB-\d{2}(?!\d)',                 company='MCB'),
+    Rule('MCDV-nn',   r'(?:MCDV|MCB3DBD)-\d{2}(?!\d)',    company='MCDV'),
+    Rule('MER-nn',    r'MER-\d{2}(?!\d)',                 company='MER'),
+    Rule('MF-nnn',    r'MF-\d{3}(?!\d)',                  company='MF'),
+    Rule('MG-nnn',    r'mg-\d{3}(?!\d)',                  company='MG'),
+    Rule('MKD-nnn',   r'(?:MKD-\d{3}(?!\d)|MIKADO Vol\.)', company='MKD'),
+    Rule('MKD-Snn',   r'(?:MKD|MKBD)-S\d{2,3}(?!\d)',     company='MKD'),
+    Rule('MKDV-nn',   r'MKDV-\d{2}(?!\d)',                company='MKDV'),
+    Rule('mldonnn',   r'mldo\d{3}(?!\d)',                 company='mldo'),
+    Rule('MMDV-nn',   r'MMDV-\d{2,3}(?!\d)',              company='MMDV'),
+    Rule('MTYnnn',    r'MTY\d{3}(?!\d)',                  company='MTY'),
+    Rule('MUD-nn',    r'(?:MUD|MUBD)-\d{2}(?!\d)',        company='MUD'),
+    Rule('MW-nn',     r'MW-\d{2}(?!\d)',                  company='MW'),
 
     # 规则(10) MX-nn：包含 MX-（但不能是 FMX-），其后恰好跟 2 位数字。
-    #   若要严格按"不能是 FMX-"实现，改为 r'(?<!f)mx-\d{2}(?!\d)'；
-    #   当前沿用原实现，未加负向后顾。
-    Rule('MX-nn',     r'(?<!f)mx-\d{2}(?!\d)'),
-    Rule('MXX--nn',   r'MXX--\d{2,3}(?!\d)'),
+    Rule('MX-nn',     r'(?<!f)mx-\d{2}(?!\d)',            company='MX'),
+    Rule('MXX--nn',   r'MXX--\d{2,3}(?!\d)',              company='MXX'),
 
-    Rule('nnnnn',     r'n[012]\d{3}(?!\d)'),
-    Rule('NLAn',      r'NLA\d{1,2}(?!\d)'),
+    Rule('nnnnn',     r'n[012]\d{3}(?!\d)',               company='n'),
+    Rule('NLAn',      r'NLA\d{1,2}(?!\d)',                company='NLA'),
 
-    Rule('OD-nn',     r'(?<!G)OD-\d{2}(?!\d)'),
-
-    Rule('OPCnnn',    r'OPC-?\d{3}(?!\d)'),
+    Rule('OD-nn',     r'(?<!G)OD-\d{2}(?!\d)',            company='OD'),
+    Rule('OPCnnn',    r'OPC-?\d{3}(?!\d)',                company='OPC'),
 
     # 规则(13) OPMnnn：包含 OPM 或 OPM-，其后恰好跟 3 位数字。
-    Rule('OPMnnn',    r'opm-?\d{3}(?!\d)'),
+    Rule('OPMnnn',    r'opm-?\d{3}(?!\d)',                company='OPM'),
 
-    Rule('PA-nn',    r'PA-\d{2}(?!\d)'),
+    Rule('PA-nn',     r'PA-\d{2}(?!\d)',                  company='PA'),
     Rule('pacopacomama',
          r'^(?=.*(?:pacopacomama|paco))(?=.*(?<!\d)\d{6}(?!\d))',
+         company='pacopacomama',
          validator=_has_valid_mmddyy),
-    Rule('PB-nnn', r'PB-\d{3}(?!\d)'),
-    Rule('PINK-nnn', r'PINK-\d{3}(?!\d)'),
-    Rule('PT-nn', r'PT-\d{2,3}(?!\d)'),
-
-
-    Rule('QC-nnn', r'QC-\d{3}(?!\d)'),
-    Rule('QE-nnn', r'QE-\d{3}(?!\d)'),
+    Rule('PB-nnn',     r'PB-\d{3}(?!\d)',                  company='PB'),
+    Rule('PINK-nnn',   r'PINK-\d{3}(?!\d)',                company='PINK'),
+    Rule('PT-nn',     r'PT-\d{2,3}(?!\d)',                company='PT'),
+    Rule('QC-nnn',    r'QC-\d{3}(?!\d)',                  company='QC'),
+    Rule('QE-nnn',    r'QE-\d{3}(?!\d)',                  company='QE'),
 
     # 规则(14) RED-nnn：包含 RED 或 RED-，其后恰好跟 3 位数字。
-    Rule('RED-nnn',   r'red-?\d{3}(?!\d)'),
-    Rule('RHJ-nnn',   r'RHJ-?\d{3}(?!\d)'),
+    Rule('RED-nnn',   r'red-?\d{3}(?!\d)',                company='RED'),
+    Rule('RHJ-nnn',   r'RHJ-?\d{3}(?!\d)',                company='RHJ'),
 
-
-    Rule('S2M-nnn',   r'(?:S2M|S2MBD)-\d{3}(?!\d)'),
-    Rule('S2MCR-nn',   r'S2MCR-\d{2}(?!\d)'),
-
-    Rule('SHD-nn',   r'SHD-?\d{2}(?!\d)'),
-    Rule('SKY-nnn',   r'SKY-?\d{3}(?!\d)'),
-    Rule('SKYHD-nnn',   r'SKYHD-?\d{3}(?!\d)'),
-    Rule('SM4H-nn',   r'SM4H-\d{2}(?!\d)'),
-    Rule('SMD-nn',   r'(?:SMD|SMBD)-\d{2,3}(?!\d)'),
+    Rule('S2M-nnn',   r'(?:S2M|S2MBD)-\d{3}(?!\d)',       company='S2M'),
+    Rule('S2MCR-nn',  r'S2MCR-\d{2}(?!\d)',               company='S2M'),
+    Rule('SHD-nn',    r'SHD-?\d{2}(?!\d)',                company='SHD'),
+    Rule('SKY-nnn',   r'SKY-?\d{3}(?!\d)',                company='SKY'),
+    Rule('SKYHD-nnn', r'SKYHD-?\d{3}(?!\d)',              company='SKY'),
+    Rule('SM4H-nn',   r'SM4H-\d{2}(?!\d)',                company='SM4H'),
+    Rule('SMD-nn',    r'(?:SMD|SMBD)-\d{2,3}(?!\d)',      company='SMD'),
 
     # 规则(15) SMDV-nn：包含 SMDV-，其后恰好跟 2 位数字。
-    Rule('SMDV-nn',   r'smdv-\d{2}(?!\d)'),
-
-    Rule('SMR-nn',   r'SMR-\d{2}(?!\d)'),
+    Rule('SMDV-nn',   r'smdv-\d{2}(?!\d)',                company='SMDV'),
+    Rule('SMR-nn',    r'SMR-\d{2}(?!\d)',                 company='SMR'),
 
     # 规则(16) SSDV-nn：包含 SSDV-，其后恰好跟 2~3 位数字。
-    Rule('SSDV-nn',   r'ssdv-\d{2,3}(?!\d)'),
+    Rule('SSDV-nn',   r'ssdv-\d{2,3}(?!\d)',              company='SSDV'),
 
-    Rule('SSKJ-nnn',   r'SSKJ-\d{3}(?!\d)'),
-    Rule('SSKP-nnn',   r'SSKP-\d{3}(?!\d)'),
-    Rule('SSKX-nnn',   r'SSKX-\d{3}(?!\d)'),
+    Rule('SSKJ-nnn',  r'SSKJ-\d{3}(?!\d)',                company='SSKJ'),
+    Rule('SSKP-nnn',  r'SSKP-\d{3}(?!\d)',                company='SSKP'),
+    Rule('SSKX-nnn',  r'SSKX-\d{3}(?!\d)',                company='SSKX'),
+    Rule('STAR-nnn',  r'STAR-\d{3}(?!\d)',                company='STAR'),
+    Rule('STARS-nnn', r'STARS-\d{3}(?!\d)',               company='STAR'),
 
-    Rule('STAR-nnn',   r'STAR-\d{3}(?!\d)'),
-    Rule('STARS-nnn',   r'STARS-\d{3}(?!\d)'),
-
-    Rule('TG-nn', r'(?<!D)(?<!K)TG-\d{2}(?!\d)'),
+    Rule('TG-nn',     r'(?<!D)(?<!K)TG-\d{2}(?!\d)',      company='TG'),
 
     # 规则(17) th101-nnn-nnnnnn：包含 th101-，其后恰好跟 3 位数字再跟 -6 位数字。
-    Rule('th101-nnn-nnnnnn', r'th101-\d{3}-\d{6}(?!\d)'),
+    Rule('th101-nnn-nnnnnn', r'th101-\d{3}-\d{6}(?!\d)',  company='th101'),
 
-    Rule('TRG-nnn',   r'TRG-\d{3}(?!\d)'),
-    Rule('TRP-nnn',   r'TRP-\d{3}(?!\d)'),
-    Rule('TW-nnnnn',   r'TW-\d{5}(?!\d)'),
+    Rule('TRG-nnn',   r'TRG-\d{3}(?!\d)',                 company='TRG'),
+    Rule('TRP-nnn',   r'TRP-\d{3}(?!\d)',                 company='TRP'),
+    Rule('TW-nnnnn',  r'TW-\d{5}(?!\d)',                  company='TW'),
 
-    Rule('urabukkake-nn',   r'urabukkake'),
+    Rule('urabukkake-nn', r'urabukkake',                  company='urabukkake'),
 
-    Rule('XV-nn',   r'XV-?\d{2}(?!\d)'),
-    Rule('XXX-AV-nnn',   r'XXX-?AV-\d{3,5}(?!\d)'),
+    Rule('XV-nn',     r'XV-?\d{2}(?!\d)',                 company='XV'),
+    Rule('XXX-AV-nnn', r'XXX-?AV-\d{3,5}(?!\d)',          company='XXX'),
 
     # ---------- B 级规则 ----------
     # 需求 1：以下 4 条为 B 级，只有在 A 级完全没有命中时才会被匹配。
+    # 需求：B 级不分公司，company 留空，归档目录为 _archive/B/<id>/
 
     # 规则(18) n空：必须是文件夹，名称以"数字 + 一个空格 + 其他字符串"开头，
     #   数字不能有先导 0 且不能大于 30。
@@ -327,8 +340,8 @@ def classify(name: str, is_dir: bool, rules=RULES):
     按 A → B 优先级依次匹配；一旦某级有命中即停止。
 
     返回值 (level, hits)：
-      - ('A', [Rule, ...])   A 级有命中（1 条或多条）
-      - ('B', [Rule, ...])   A 级无命中，B 级有命中（1 条或多条）
+      - ('A', [Rule, ...])   A 级有命中
+      - ('B', [Rule, ...])   A 级无命中，B 级有命中
       - ('',  [])            两级都无命中
     """
     hits_a = [r for r in rules if r.level == 'A' and r.match(name, is_dir)]
@@ -346,17 +359,17 @@ def resolve_archive_dir(scan_dir: Path, rule: Rule) -> Path:
     """
     解析某条规则的归档目录。
 
-    需求 2：
-      - rule.archive_dir 非 None → 使用配置的路径
-          * 绝对路径 → 原样使用
-          * 相对路径 → 相对 scan_dir 解析
-      - rule.archive_dir 为 None → 默认结构：
-          <scan_dir>/_archive/<level>/<id>/
+    优先级：
+      1) rule.archive_dir 非 None → 用配置路径（绝对原样，相对相对 scan_dir）
+      2) level == 'A' → <scan_dir>/_archive/A/<company>/<id>/
+      3) level == 'B' → <scan_dir>/_archive/B/<id>/
     """
     if rule.archive_dir:
         p = Path(rule.archive_dir)
         return p if p.is_absolute() else scan_dir / p
-    return scan_dir / ARCHIVE_DIRNAME / rule.level / rule.id
+    if rule.level == 'A':
+        return scan_dir / ARCHIVE_DIRNAME / 'A' / rule.company / rule.id
+    return scan_dir / ARCHIVE_DIRNAME / 'B' / rule.id
 
 
 def resolve_collision(dest: Path) -> Path:
@@ -383,15 +396,12 @@ def run(scan_dir: str, dry_run: bool = True, rules=RULES):
     unmatched_root = manual_root / MANUAL_UNMATCHED_SUBDIR
     dup_root       = scan_dir / DUP_DIRNAME
 
-    # 扫描时要跳过的目录：
-    #   1) 固定三个目录：_archive / _manual_review / _duplicates
-    #   2) 任何 Rule.archive_dir 若指向 scan_dir 内的顶层目录，也跳过，
-    #      避免下次扫描时把已归档内容当待处理项。
     skip_paths = {
         archive_root.resolve(),
         manual_root.resolve(),
         dup_root.resolve(),
     }
+    # archive_dir 若指向 scan_dir 内的顶层目录，也跳过，避免下次扫到自己
     for r in rules:
         if r.archive_dir:
             p = Path(r.archive_dir)
@@ -401,7 +411,7 @@ def run(scan_dir: str, dry_run: bool = True, rules=RULES):
                 if len(rel.parts) == 1:
                     skip_paths.add(target.resolve())
             except ValueError:
-                pass  # 指向 scan_dir 之外，无需跳过
+                pass
 
     rows = []
     for item in sorted(scan_dir.iterdir(), key=lambda p: p.name):
@@ -412,19 +422,18 @@ def run(scan_dir: str, dry_run: bool = True, rules=RULES):
         level, hits = classify(item.name, is_dir, rules)
 
         if len(hits) == 0:
-            # 需求 5：未命中任何规则 → 待人工（未命中目录）
             action = 'manual_unmatched'
             dest = resolve_collision(unmatched_root / item.name)
+            company_col = ''
         elif len(hits) > 1:
-            # 需求 4：命中多条 → 待人工（多规则命中目录）
             action = 'manual_multiple'
             dest = resolve_collision(multiple_root / item.name)
+            company_col = ';'.join(r.company for r in hits if r.company)
         else:
-            # 需求 3：只命中一条 → 归档到 <rule.archive_dir> 或 <级别>/<归档根>/<分类>
             rule = hits[0]
             dest = resolve_archive_dir(scan_dir, rule) / item.name
+            company_col = rule.company
             if dest.exists():
-                # 需求 10：归档目录已有同名项 → 转入重复区待人工
                 action = 'duplicate_conflict'
                 dest = resolve_collision(dup_root / item.name)
             else:
@@ -434,6 +443,7 @@ def run(scan_dir: str, dry_run: bool = True, rules=RULES):
             'name': item.name,
             'type': 'dir' if is_dir else 'file',
             'level': level,
+            'company': company_col,
             'matched_rules': ';'.join(r.id for r in hits),
             'action': action,
             'target': str(dest),
@@ -449,7 +459,7 @@ def run(scan_dir: str, dry_run: bool = True, rules=RULES):
 
 def write_csv(rows, path: Path):
     """需求 8：输出 CSV 供业务员核对（utf-8-sig 保证 Excel 中文不乱码）"""
-    fields = ['name', 'type', 'level', 'matched_rules', 'action', 'target', 'status']
+    fields = ['name', 'type', 'level', 'company', 'matched_rules', 'action', 'target', 'status']
     with open(path, 'w', newline='', encoding='utf-8-sig') as f:
         writer = csv.DictWriter(f, fieldnames=fields)
         writer.writeheader()
