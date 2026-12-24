@@ -11,7 +11,7 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Literal, Optional
 
 
 # ---------- 附加校验函数 ----------
@@ -44,12 +44,15 @@ class Rule:
       - id          分类名，同时也是归档子目录名
       - pattern     正则表达式，全程 re.IGNORECASE（字母不区分大小写）
       - level       优先级等级：'A' 或 'B'
-                    A 级：除 n空 / nnn- / nnnn- / DM 外的所有规则
-                    B 级：n空 / nnn- / nnnn- / DM
+                    A 级：除 n空 / nnn- / nnnn- / DM / 写真zip 外的所有规则
+                    B 级：n空 / nnn- / nnnn- / DM / 写真zip
       - company     公司名。**仅 A 级规则需要**，用于形成目录
                     _archive/A/<company>/<id>/
                     B 级规则可以为空（B 级不分公司）
-      - folder_only True 表示仅对文件夹生效
+      - item_type   适用的子项类型：
+                    None（默认）→ 文件和文件夹都可命中
+                    'file'       → 仅文件命中
+                    'folder'     → 仅文件夹命中
       - validator   可选，正则命中后的二次校验函数
       - archive_dir 可选，手动指定归档目录（绝对/相对 scan_dir）；设置后
                     完全覆盖默认的 _archive/<level>/<company>/<id>/ 结构
@@ -58,7 +61,7 @@ class Rule:
 
     匹配流程（match 方法）：
       enabled 为 False          → False
-      folder_only 不满足        → False
+      item_type 与子项类型不符  → False
       正则未命中                → False
       validator 返回 False      → False
       否则                      → True
@@ -67,7 +70,7 @@ class Rule:
     pattern: str
     level: str = 'A'
     company: str = ''
-    folder_only: bool = False
+    item_type: Optional[Literal['file', 'folder']] = None
     validator: Optional[Callable[[str], bool]] = None
     archive_dir: Optional[str] = None
     enabled: bool = True
@@ -77,6 +80,11 @@ class Rule:
         if self.level not in ('A', 'B'):
             raise ValueError(
                 f'Rule {self.id!r} 的 level 必须是 A 或 B，实际为 {self.level!r}'
+            )
+        if self.item_type not in (None, 'file', 'folder'):
+            raise ValueError(
+                f'Rule {self.id!r} 的 item_type 必须是 None / "file" / "folder"，'
+                f'实际为 {self.item_type!r}'
             )
         if self.level == 'A' and not self.company:
             raise ValueError(
@@ -88,7 +96,9 @@ class Rule:
     def match(self, name: str, is_dir: bool) -> bool:
         if not self.enabled:
             return False
-        if self.folder_only and not is_dir:
+        if self.item_type == 'folder' and not is_dir:
+            return False
+        if self.item_type == 'file' and is_dir:
             return False
         if not self._regex.search(name):
             return False
@@ -110,8 +120,8 @@ DUP_DIRNAME = '_duplicates'              # 归档目标重名冲突
 # 所有正则统一 re.IGNORECASE（字母不区分大小写）。
 #
 # 需求 1 分级说明：
-#   A 级 —— 除 n空 / nnn- / nnnn- / DM 外的所有规则
-#   B 级 —— n空 / nnn- / nnnn- / DM
+#   A 级 —— 除 n空 / nnn- / nnnn- / DM / 写真zip 外的所有规则
+#   B 级 —— n空 / nnn- / nnnn- / DM / 写真zip
 #   匹配顺序：先跑 A 级，只要 A 级有任何命中就停止，不再跑 B 级。
 #
 # 需求 2 手动归档目录：
@@ -119,8 +129,7 @@ DUP_DIRNAME = '_duplicates'              # 归档目标重名冲突
 #   例如：Rule('1Pondo', r'...', company='1Pondo', archive_dir='/mnt/nas/Pondo')
 #
 # ⚠️ 注意：以下所有 company 都是从 ID 推断的默认值，请逐条 review，
-#    替换为业务上的真实公司名。BD-Gnn / BD-Mnn 等共享前缀的归为同一公司，
-#    但真实归属关系需业务确认。
+#    替换为业务上的真实公司名。
 RULES = [
     # 规则(1) 1Pondo：同时包含 1Pondo / 1Pon / 一本道 之一，且包含一个合法的 MMddyy 日期。
     Rule('1Pondo',
@@ -190,14 +199,14 @@ RULES = [
     Rule('FH-nn',    r'FH-\d{2}(?!\d)',                   company='オリエンタルドリーム'),
     Rule('FMX-nnn',  r'FMX-\d{3}(?!\d)',                  company='フェアリー'),
     Rule('FP-nnn',   r'FP-\d{3}(?!\d)',                   company='オリエンタルドリーム'),
-    Rule('FZ-nn',   r'(?:FZ-|Fuzz_Vol\.)\d{2}(?!\d)',    company=' Jスポット'),
+    Rule('FZ-nn',    r'(?:FZ-|Fuzz_Vol\.)\d{2}(?!\d)',    company='Jスポット'),
 
     Rule('gachi-nnn',  r'(?:gachi-|gachi)\d{3,4}(?!\d)',   company='Gachinco'),
     Rule('gachig-nnn', r'(?:gachig-|gachig)\d{3,4}(?!\d)', company='Gachinco'),
     Rule('gachip-nnn', r'(?:gachip-|gachip)\d{3,4}(?!\d)', company='Gachinco'),
 
     Rule('gedonn',   r'gedo\d{2,4}(?!\d)',                company='東京熱'),
-    Rule('GO-nn',    r'GO-\d{2}(?!\d)',                 company='オリエンタルドリーム'),
+    Rule('GO-nn',    r'GO-\d{2}(?!\d)',                   company='オリエンタルドリーム'),
     Rule('GOD-nn',   r'GOD-\d{2}(?!\d)',                  company='YUZU'),
 
     # 规则(6) HEY-nnn：包含 HEY-，其后恰好跟 3 位数字。
@@ -256,7 +265,8 @@ RULES = [
     Rule('NLAn',      r'NLA\d{1,2}(?!\d)',                company='NLA'),
 
     Rule('OD-nn',     r'(?<!G)OD-\d{2}(?!\d)',            company='OD'),
-    Rule('OPCnnn',    r'OPC-?\d{3}(?!\d)',                company='OPC'),
+    Rule('OPBnnn',    r'OPB-?\d{3}(?!\d)',                company='ワンピース'),
+    Rule('OPCnnn',    r'OPC-?\d{3}(?!\d)',                company='ワンピース'),
 
     # 规则(13) OPMnnn：包含 OPM 或 OPM-，其后恰好跟 3 位数字。
     Rule('OPMnnn',    r'opm-?\d{3}(?!\d)',                company='OPM'),
@@ -266,8 +276,8 @@ RULES = [
          r'^(?=.*(?:pacopacomama|paco))(?=.*(?<!\d)\d{6}(?!\d))',
          company='pacopacomama',
          validator=_has_valid_mmddyy),
-    Rule('PB-nnn',     r'PB-\d{3}(?!\d)',                  company='PB'),
-    Rule('PINK-nnn',   r'PINK-\d{3}(?!\d)',                company='PINK'),
+    Rule('PB-nnn',    r'(?<!O)PB-\d{3}(?!\d)',            company='PB'),
+    Rule('PINK-nnn',  r'PINK-\d{3}(?!\d)',                company='PINK'),
     Rule('PT-nn',     r'PT-\d{2,3}(?!\d)',                company='PT'),
     Rule('QC-nnn',    r'QC-\d{3}(?!\d)',                  company='QC'),
     Rule('QE-nnn',    r'QE-\d{3}(?!\d)',                  company='QE'),
@@ -312,25 +322,34 @@ RULES = [
     Rule('XXX-AV-nnn', r'XXX-?AV-\d{3,5}(?!\d)',          company='XXX'),
 
     # ---------- B 级规则 ----------
-    # 需求 1：以下 4 条为 B 级，只有在 A 级完全没有命中时才会被匹配。
+    # 需求 1：以下规则为 B 级，只有在 A 级完全没有命中时才会被匹配。
     # 需求：B 级不分公司，company 留空，归档目录为 _archive/B/<id>/
 
     # 规则(18) n空：必须是文件夹，名称以"数字 + 一个空格 + 其他字符串"开头，
     #   数字不能有先导 0 且不能大于 30。
     Rule('n空',   r'^(?:[1-9]|[12]\d|30) .+$',
-         level='B', folder_only=True),
+         level='B', item_type='folder'),
 
     # 规则(19) nnn-：必须是文件夹，名称以 3 位数字 + '-' 开头，后面跟其他字符串。
     Rule('nnn-',  r'^\d{3}-.+$',
-         level='B', folder_only=True),
+         level='B', item_type='folder'),
 
     # 规则(20) nnnn-：必须是文件夹，名称以 4 位数字 + '-' 开头，后面跟其他字符串。
     Rule('nnnn-', r'^\d{4}-.+$',
-         level='B', folder_only=True),
+         level='B', item_type='folder'),
 
     # 规则(21) DM：名称以 HAC 或 HAT 开头，其后恰好跟 4~5 位数字。
     Rule('DM',    r'^(?:hac|hat)\d{4,5}(?!\d)',
          level='B'),
+
+    # 规则(24) 写真zip：
+    #   1) 必须是文件（item_type='file'，排除同名文件夹）
+    #   2) 以三位数字 + '-' 开头（^ 锚定，防止中途出现的 123- 误命中）
+    #   3) 以 .zip 结尾（\.zip$ 锚定）
+    #   4) 中间包含 国模 / 套图 / 希威社 / 写真 / 私拍 至少一个
+    Rule('写真zip',
+         r'^\d{3}-.*(?:国模|套图|希威社|写真|私拍|无水印|大尺度).*\.zip$',
+         level='B', item_type='file'),
 ]
 
 
